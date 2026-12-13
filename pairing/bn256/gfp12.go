@@ -156,15 +156,19 @@ func (e *gfP12) Sub(a, b *gfP12) *gfP12 {
 }
 
 func (e *gfP12) Mul(a, b *gfP12) *gfP12 {
-	tx := (&gfP6{}).Mul(&a.x, &b.y)
-	t := (&gfP6{}).Mul(&b.x, &a.y)
-	tx.Add(tx, t)
+	// Karatsuba multiplication in GF(p¹²) = GF(p⁶)[ω]/(ω²-τ)
+	var v0, v1, t0, t1 gfP6
+	v0.Mul(&a.y, &b.y)
+	v1.Mul(&a.x, &b.x)
 
-	ty := (&gfP6{}).Mul(&a.y, &b.y)
-	t.Mul(&a.x, &b.x).MulTau(t)
+	t0.Add(&a.x, &a.y)
+	t1.Add(&b.x, &b.y)
 
-	e.x.Set(tx)
-	e.y.Add(ty, t)
+	e.x.Mul(&t0, &t1)
+	e.x.Sub(&e.x, &v0).Sub(&e.x, &v1)
+
+	v1.MulTau(&v1)
+	e.y.Add(&v0, &v1)
 	return e
 }
 
@@ -175,51 +179,137 @@ func (e *gfP12) MulScalar(b *gfP6) *gfP12 {
 }
 
 func (e *gfP12) Exp(a *gfP12, power *big.Int) *gfP12 {
-	sum := (&gfP12{}).SetOne()
-	t := &gfP12{}
+	var sum, t gfP12
+	sum.SetOne()
 
 	for i := power.BitLen() - 1; i >= 0; i-- {
-		t.Square(sum)
+		t.Square(&sum)
 		if power.Bit(i) != 0 {
-			sum.Mul(t, a)
+			sum.Mul(&t, a)
 		} else {
-			sum.Set(t)
+			sum = t
 		}
 	}
 
-	e.Set(sum)
+	*e = sum
 	return e
 }
 
 func (e *gfP12) Square(a *gfP12) *gfP12 {
 	// Complex squaring algorithm
-	v0 := (&gfP6{}).Mul(&a.x, &a.y)
+	var v0, t, ty gfP6
+	v0.Mul(&a.x, &a.y)
 
-	t := (&gfP6{}).MulTau(&a.x)
-	t.Add(&a.y, t)
-	ty := (&gfP6{}).Add(&a.x, &a.y)
-	ty.Mul(ty, t).Sub(ty, v0)
-	t.MulTau(v0)
-	ty.Sub(ty, t)
+	t.MulTau(&a.x)
+	t.Add(&a.y, &t)
+	ty.Add(&a.x, &a.y)
+	ty.Mul(&ty, &t).Sub(&ty, &v0)
+	t.MulTau(&v0)
+	e.y.Sub(&ty, &t)
 
-	e.x.Add(v0, v0)
-	e.y.Set(ty)
+	e.x.Add(&v0, &v0)
+	return e
+}
+
+// fp4Square computes (rx + ry*s) = (a + b*s)² where s² = ξ.
+func fp4Square(rx, ry, a, b *gfP2) {
+	var t0, t1, t2 gfP2
+	t0.Square(a)
+	t1.Square(b)
+	t2.Add(a, b)
+	t2.Square(&t2)
+	t2.Sub(&t2, &t0).Sub(&t2, &t1)
+	t1.MulXi(&t1)
+	rx.Add(&t0, &t1)
+	*ry = t2
+}
+
+// squareCyclotomic sets e = a² for a in the cyclotomic subgroup G_{Φ_6}(GF(p²))
+// using Granger-Scott squaring (ePrint 2009/565).
+func (e *gfP12) squareCyclotomic(a *gfP12) *gfP12 {
+	var a0, a1, b0, b1, c0, c1, t gfP2
+	fp4Square(&a0, &a1, &a.y.z, &a.x.y)
+	fp4Square(&b0, &b1, &a.x.z, &a.y.x)
+	fp4Square(&c0, &c1, &a.y.y, &a.x.x)
+
+	t.Sub(&a0, &a.y.z)
+	t.Add(&t, &t)
+	e.y.z.Add(&t, &a0)
+
+	t.Add(&a1, &a.x.y)
+	t.Add(&t, &t)
+	e.x.y.Add(&t, &a1)
+
+	c1.MulXi(&c1)
+	t.Add(&c1, &a.x.z)
+	t.Add(&t, &t)
+	e.x.z.Add(&t, &c1)
+
+	t.Sub(&c0, &a.y.x)
+	t.Add(&t, &t)
+	e.y.x.Add(&t, &c0)
+
+	t.Sub(&b0, &a.y.y)
+	t.Add(&t, &t)
+	e.y.y.Add(&t, &b0)
+
+	t.Add(&b1, &a.x.x)
+	t.Add(&t, &t)
+	e.x.x.Add(&t, &b1)
+
+	return e
+}
+
+// expCyclotomicC sets e = a^1868033 for a in the cyclotomic subgroup using
+// 1868033 = 2^21 - 2^18 + 2^15 + 2^8 + 1.
+func (e *gfP12) expCyclotomicC(a *gfP12) {
+	var base, baseInv, res gfP12
+	base = *a
+	baseInv.Conjugate(&base)
+
+	res = base
+	for range 3 {
+		res.squareCyclotomic(&res)
+	}
+	res.Mul(&res, &baseInv)
+
+	for range 3 {
+		res.squareCyclotomic(&res)
+	}
+	res.Mul(&res, &base)
+
+	for range 7 {
+		res.squareCyclotomic(&res)
+	}
+	res.Mul(&res, &base)
+
+	for range 8 {
+		res.squareCyclotomic(&res)
+	}
+	e.Mul(&res, &base)
+}
+
+// expCyclotomicU sets e = a^u for a in the cyclotomic subgroup, using u = 1868033³.
+func (e *gfP12) expCyclotomicU(a *gfP12) *gfP12 {
+	e.expCyclotomicC(a)
+	e.expCyclotomicC(e)
+	e.expCyclotomicC(e)
 	return e
 }
 
 func (e *gfP12) Invert(a *gfP12) *gfP12 {
 	// See "Implementing cryptographic pairings", M. Scott, section 3.2.
 	// ftp://136.206.11.249/pub/crypto/pairings.pdf
-	t1, t2 := &gfP6{}, &gfP6{}
+	var t1, t2 gfP6
 
 	t1.Square(&a.x)
 	t2.Square(&a.y)
-	t1.MulTau(t1).Sub(t2, t1)
-	t2.Invert(t1)
+	t1.MulTau(&t1).Sub(&t2, &t1)
+	t2.Invert(&t1)
 
 	e.x.Neg(&a.x)
 	e.y.Set(&a.y)
-	e.MulScalar(t2)
+	e.MulScalar(&t2)
 	return e
 }
 

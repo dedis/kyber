@@ -14,6 +14,8 @@ import (
 
 type gfP [4]uint64
 
+var gfpOne = *newGFp(1)
+
 func newGFp(x int64) (out *gfP) {
 	if x >= 0 {
 		out = &gfP{uint64(x)}

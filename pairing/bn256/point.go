@@ -734,8 +734,7 @@ func (p *pointGT) String() string {
 }
 
 func (p *pointGT) Finalize() kyber.Point {
-	buf := finalExponentiation(p.g)
-	p.g.Set(buf)
+	finalExponentiation(p.g, p.g)
 	return p
 }
 
@@ -748,7 +747,7 @@ func (p *pointGT) Miller(p1, p2 kyber.Point) kyber.Point {
 	if !ok {
 		panic(ErrTypeCast)
 	}
-	p.g.Set(miller(p2G2.g, p1G1.g))
+	miller(p.g, p2G2.g, p1G1.g)
 	return p
 }
 
@@ -761,6 +760,6 @@ func (p *pointGT) Pair(p1, p2 kyber.Point) kyber.Point {
 	if !ok {
 		panic(ErrTypeCast)
 	}
-	p.g.Set(optimalAte(bG2.g, aG1.g))
+	optimalAte(p.g, bG2.g, aG1.g)
 	return p
 }
