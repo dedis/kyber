@@ -97,29 +97,51 @@ func (e *gfP6) Mul(a, b *gfP6) *gfP6 {
 	// "Multiplication and Squaring on Pairing-Friendly Fields"
 	// Section 4, Karatsuba method.
 	// http://eprint.iacr.org/2006/471.pdf
-	v0 := (&gfP2{}).Mul(&a.z, &b.z)
-	v1 := (&gfP2{}).Mul(&a.y, &b.y)
-	v2 := (&gfP2{}).Mul(&a.x, &b.x)
+	var v0, v1, v2, t0, t1, ty, tz gfP2
+	v0.Mul(&a.z, &b.z)
+	v1.Mul(&a.y, &b.y)
+	v2.Mul(&a.x, &b.x)
 
-	t0 := (&gfP2{}).Add(&a.x, &a.y)
-	t1 := (&gfP2{}).Add(&b.x, &b.y)
-	tz := (&gfP2{}).Mul(t0, t1)
-	tz.Sub(tz, v1).Sub(tz, v2).MulXi(tz).Add(tz, v0)
+	t0.Add(&a.x, &a.y)
+	t1.Add(&b.x, &b.y)
+	tz.Mul(&t0, &t1)
+	tz.Sub(&tz, &v1).Sub(&tz, &v2).MulXi(&tz).Add(&tz, &v0)
 
 	t0.Add(&a.y, &a.z)
 	t1.Add(&b.y, &b.z)
-	ty := (&gfP2{}).Mul(t0, t1)
-	t0.MulXi(v2)
-	ty.Sub(ty, v0).Sub(ty, v1).Add(ty, t0)
+	ty.Mul(&t0, &t1)
+	t0.MulXi(&v2)
+	ty.Sub(&ty, &v0).Sub(&ty, &v1).Add(&ty, &t0)
 
 	t0.Add(&a.x, &a.z)
 	t1.Add(&b.x, &b.z)
-	tx := (&gfP2{}).Mul(t0, t1)
-	tx.Sub(tx, v0).Add(tx, v1).Sub(tx, v2)
+	e.x.Mul(&t0, &t1)
+	e.x.Sub(&e.x, &v0).Add(&e.x, &v1).Sub(&e.x, &v2)
+	e.y = ty
+	e.z = tz
+	return e
+}
 
-	e.x.Set(tx)
-	e.y.Set(ty)
-	e.z.Set(tz)
+// mulBy01 sets e = a * (b1*τ + b0) and returns e.
+func (e *gfP6) mulBy01(a *gfP6, b1, b0 *gfP2) *gfP6 {
+	var v0, v1, t0, t1, tx, ty, tz gfP2
+	v0.Mul(&a.z, b0)
+	v1.Mul(&a.y, b1)
+
+	tz.Mul(&a.x, b1)
+	tz.MulXi(&tz).Add(&tz, &v0)
+
+	t0.Add(&a.y, &a.z)
+	t1.Add(b1, b0)
+	ty.Mul(&t0, &t1)
+	ty.Sub(&ty, &v0).Sub(&ty, &v1)
+
+	tx.Mul(&a.x, b0)
+	tx.Add(&tx, &v1)
+
+	e.x = tx
+	e.y = ty
+	e.z = tz
 	return e
 }
 
@@ -139,34 +161,36 @@ func (e *gfP6) MulGFP(a *gfP6, b *gfP) *gfP6 {
 
 // MulTau computes τ·(aτ²+bτ+c) = bτ²+cτ+aξ
 func (e *gfP6) MulTau(a *gfP6) *gfP6 {
-	tz := (&gfP2{}).MulXi(&a.x)
-	ty := (&gfP2{}).Set(&a.y)
+	var tz, ty gfP2
+	tz.MulXi(&a.x)
+	ty = a.y
 
-	e.y.Set(&a.z)
-	e.x.Set(ty)
-	e.z.Set(tz)
+	e.y = a.z
+	e.x = ty
+	e.z = tz
 	return e
 }
 
 func (e *gfP6) Square(a *gfP6) *gfP6 {
-	v0 := (&gfP2{}).Square(&a.z)
-	v1 := (&gfP2{}).Square(&a.y)
-	v2 := (&gfP2{}).Square(&a.x)
+	// Chung-Hasan asymmetric squaring (CH-SQR2):
+	// (a.x*τ² + a.y*τ + a.z)² using 3 gfP2 squares and 2 gfP2 muls.
+	var s0, s1, s2, s3, s4, t gfP2
+	s0.Square(&a.z)
+	s1.Mul(&a.z, &a.y)
+	s1.Add(&s1, &s1)
+	t.Sub(&a.z, &a.y).Add(&t, &a.x)
+	s2.Square(&t)
+	s3.Mul(&a.y, &a.x)
+	s3.Add(&s3, &s3)
+	s4.Square(&a.x)
 
-	c0 := (&gfP2{}).Add(&a.x, &a.y)
-	c0.Square(c0).Sub(c0, v1).Sub(c0, v2).MulXi(c0).Add(c0, v0)
+	t.MulXi(&s3)
+	e.z.Add(&s0, &t)
 
-	c1 := (&gfP2{}).Add(&a.y, &a.z)
-	c1.Square(c1).Sub(c1, v0).Sub(c1, v1)
-	xiV2 := (&gfP2{}).MulXi(v2)
-	c1.Add(c1, xiV2)
+	t.MulXi(&s4)
+	e.y.Add(&s1, &t)
 
-	c2 := (&gfP2{}).Add(&a.x, &a.z)
-	c2.Square(c2).Sub(c2, v0).Add(c2, v1).Sub(c2, v2)
-
-	e.x.Set(c2)
-	e.y.Set(c1)
-	e.z.Set(c0)
+	e.x.Add(&s1, &s2).Add(&e.x, &s3).Sub(&e.x, &s0).Sub(&e.x, &s4)
 	return e
 }
 
@@ -184,33 +208,34 @@ func (e *gfP6) Invert(a *gfP6) *gfP6 {
 	// = τ²(y²-ξxz) + τ(ξx²-yz) + (z²-ξxy)
 	//
 	// So that's why A = (z²-ξxy), B = (ξx²-yz), C = (y²-ξxz)
-	t1 := (&gfP2{}).Mul(&a.x, &a.y)
-	t1.MulXi(t1)
+	var t1, A, B, C, F gfP2
+	t1.Mul(&a.x, &a.y)
+	t1.MulXi(&t1)
 
-	A := (&gfP2{}).Square(&a.z)
-	A.Sub(A, t1)
+	A.Square(&a.z)
+	A.Sub(&A, &t1)
 
-	B := (&gfP2{}).Square(&a.x)
-	B.MulXi(B)
+	B.Square(&a.x)
+	B.MulXi(&B)
 	t1.Mul(&a.y, &a.z)
-	B.Sub(B, t1)
+	B.Sub(&B, &t1)
 
-	C := (&gfP2{}).Square(&a.y)
+	C.Square(&a.y)
 	t1.Mul(&a.x, &a.z)
-	C.Sub(C, t1)
+	C.Sub(&C, &t1)
 
-	F := (&gfP2{}).Mul(C, &a.y)
-	F.MulXi(F)
-	t1.Mul(A, &a.z)
-	F.Add(F, t1)
-	t1.Mul(B, &a.x).MulXi(t1)
-	F.Add(F, t1)
+	F.Mul(&C, &a.y)
+	F.MulXi(&F)
+	t1.Mul(&A, &a.z)
+	F.Add(&F, &t1)
+	t1.Mul(&B, &a.x).MulXi(&t1)
+	F.Add(&F, &t1)
 
-	F.Invert(F)
+	F.Invert(&F)
 
-	e.x.Mul(C, F)
-	e.y.Mul(B, F)
-	e.z.Mul(A, F)
+	e.x.Mul(&C, &F)
+	e.y.Mul(&B, &F)
+	e.z.Mul(&A, &F)
 	return e
 }
 
